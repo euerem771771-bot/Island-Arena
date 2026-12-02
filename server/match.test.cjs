@@ -89,4 +89,71 @@ test('private room, eight-player match, movement, loot, damage and rematch', { t
   await guest.wait(msg => msg.phase === 'lobby' && msg.players.length === 2);
   host.send({ type: 'leave' });
   await guest.wait(msg => msg.phase === 'lobby' && msg.host === guestId);
+  guest.send({ type: 'leave' });
+  await guest.wait(msg => msg.type === 'left');
+  host.send({ type: 'create', mode: 'dupla', password: 'baia', outfit: 1, protocol: 2 });
+  const protectedRoom = await host.wait(msg => msg.type === 'joined');
+  guest.send({ type: 'join', code: protectedRoom.code, password: 'errada' });
+  assert.equal((await guest.wait(msg => msg.type === 'error')).text, 'Senha incorreta.');
+  guest.send({ type: 'join', code: protectedRoom.code, password: 'baia', protocol: 2 });
+  const teammate = await guest.wait(msg => msg.type === 'joined');
+  host.send({ type: 'start' });
+  const duo = await host.wait(msg => msg.phase === 'match' && msg.mode === 'dupla');
+  assert.notEqual(duo.players[0].team, duo.players[1].team);
+  assert.equal(duo.players.find(player => player.id === protectedRoom.id).outfit, 1);
+  host.send({ type: 'input', z: -1, sprint: true, jump: true });
+  await host.wait(msg => msg.phase === 'match' && msg.players.some(p => p.id === protectedRoom.id && p.y > 0 && p.energy < 100));
+  guest.close();
+  await host.wait(msg => msg.phase === 'match' && msg.players.some(p => p.id === teammate.id && !p.connected));
+  const returning = await connect();
+  returning.send({ type: 'resume', token: teammate.token });
+  assert.equal((await returning.wait(msg => msg.type === 'joined')).id, teammate.id);
+  const resumed = await returning.wait(msg => msg.phase === 'match');
+  assert.equal(resumed.code, protectedRoom.code);
+  returning.send({ type: 'leave' });
+  await returning.wait(msg => msg.type === 'left');
+  returning.send({ type: 'training', protocol: 2 });
+  const training = await returning.wait(msg => msg.phase === 'match' && msg.mode === 'training');
+  assert.equal(training.players.filter(p => p.id.startsWith('target-')).length, 3);
+  returning.send({ type: 'leave' });
+
+  const queue = await Promise.all(Array.from({ length: 8 }, connect));
+  for (const client of queue) client.send({ type: 'queue', mode: 'squad', protocol: 2 });
+  const parties = await Promise.all(queue.map(client => client.wait(msg => msg.phase === 'match')));
+  assert.ok(parties.every(msg => msg.code === parties[0].code && msg.publicQueue));
+  const sizes = parties[0].players.reduce((counts, member) => {
+    counts[member.team] = (counts[member.team] || 0) + 1;
+    return counts;
+  }, {});
+  assert.deepEqual(Object.values(sizes), [4, 4]);
+
+  const challenger = await connect();
+  const rival = await connect();
+  challenger.send({ type: 'create', mode: 'contra' });
+  const challenge = await challenger.wait(msg => msg.type === 'joined');
+  rival.send({ type: 'join', code: challenge.code });
+  const opponent = await rival.wait(msg => msg.type === 'joined');
+  challenger.send({ type: 'start' });
+  for (let round = 1; round <= 3; round++) {
+    await challenger.wait(msg => msg.phase === 'match' && msg.round === round && !msg.intermission);
+    challenger.send({ type: 'input', x: -1 });
+    await challenger.wait(msg => msg.phase === 'match' && msg.players.find(p => p.id === challenge.id).x < -11.3);
+    for (let i = 0; i < 9; i++) {
+      challenger.send({ type: 'input', z: -1 });
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    challenger.send({ type: 'input' });
+    const firingPosition = await challenger.wait(msg => msg.phase === 'match' && msg.players.find(p => p.id === challenge.id).z < 13.7);
+    const shooter = firingPosition.players.find(p => p.id === challenge.id);
+    const target = firingPosition.players.find(p => p.id === opponent.id);
+    const heading = Math.atan2(target.x - shooter.x, target.z - shooter.z);
+    for (let i = 0; i < 10; i++) {
+      challenger.send({ type: 'input', yaw: heading, fire: true });
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const scored = await challenger.wait(msg => msg.roundScores?.[0] === round);
+    if (round < 3) assert.equal(scored.intermission, true);
+    else assert.equal(scored.winner, 'Equipe 1');
+  }
+
 });

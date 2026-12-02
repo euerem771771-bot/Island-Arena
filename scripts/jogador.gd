@@ -3,31 +3,43 @@ extends Node3D
 var target := Vector3.ZERO
 var heading := 0.0
 var walking := false
+var sprinting := false
+var crouching := false
 var step := 0.0
 var legs: Array[Node3D] = []
 var flash: MeshInstance3D
 var badge: Label3D
 var shot_stamp := 0.0
 var flash_time := 0.0
+var shot_audio: AudioStreamPlayer3D
+var uniform: StandardMaterial3D
+var trim: StandardMaterial3D
 
 func build(tint: Color, nickname: String) -> void:
 	var dark := Color("#242f3a")
 	var skin := Color("#bd805d")
-	piece(self, Vector3(0, 1.07, 0), Vector3(0.60, 0.65, 0.36), tint)
-	piece(self, Vector3(0, 0.80, 0), Vector3(0.59, 0.13, 0.39), dark)
-	piece(self, Vector3(0, 1.10, -0.24), Vector3(0.46, 0.51, 0.21), dark)
-	piece(self, Vector3(0, 1.54, 0.01), Vector3(0.34, 0.33, 0.33), skin)
-	piece(self, Vector3(0, 1.73, 0), Vector3(0.40, 0.20, 0.4), dark)
-	piece(self, Vector3(0, 1.57, 0.16), Vector3(0.33, 0.10, 0.08), Color("#fac776"))
+	uniform = StandardMaterial3D.new()
+	uniform.albedo_color = tint
+	trim = StandardMaterial3D.new()
+	trim.albedo_color = tint.darkened(0.22)
+	(rounded(self, Vector3(0, 1.11, 0), Vector3(0.58, 0.62, 0.33), tint).mesh as PrimitiveMesh).material = uniform
+	piece(self, Vector3(0, 0.82, 0), Vector3(0.43, 0.09, 0.31), dark)
+	rounded(self, Vector3(0, 1.12, -0.22), Vector3(0.44, 0.51, 0.26), dark)
+	rounded(self, Vector3(0, 1.58, 0), Vector3(0.30, 0.34, 0.29), skin)
+	rounded(self, Vector3(0, 1.71, -0.03), Vector3(0.32, 0.19, 0.30), dark)
+	piece(self, Vector3(0, 1.61, 0.12), Vector3(0.27, 0.06, 0.08), Color("#f0bd76"))
 	for side in [-1, 1]:
 		var leg := Node3D.new()
 		add_child(leg)
-		leg.position = Vector3(0.17 * side, 0.76, 0)
+		leg.position = Vector3(0.13 * side, 0.80, 0)
 		legs.append(leg)
-		piece(leg, Vector3(0, -0.31, 0), Vector3(0.23, 0.67, 0.26), dark.lightened(0.16))
-		piece(leg, Vector3(0, -0.66, 0.08), Vector3(0.25, 0.16, 0.36), dark)
-		piece(self, Vector3(0.37 * side, 1.08, 0.14), Vector3(0.17, 0.19, 0.45), tint.darkened(0.20))
-		piece(self, Vector3(0.36 * side, 1.07, 0.39), Vector3(0.16, 0.15, 0.16), skin)
+		rounded(leg, Vector3(0, -0.31, 0), Vector3(0.24, 0.69, 0.25), dark.lightened(0.16))
+		piece(leg, Vector3(0, -0.72, 0.07), Vector3(0.19, 0.15, 0.29), dark)
+		var sleeve := rounded(self, Vector3(0.30 * side, 1.19, 0.07), Vector3(0.19, 0.32, 0.19), tint.darkened(0.22))
+		(sleeve.mesh as PrimitiveMesh).material = trim
+		sleeve.rotation.x = -0.37
+		rounded(self, Vector3(0.28 * side, 1.08, 0.26), Vector3(0.15, 0.35, 0.16), skin).rotation.x = PI / 2.0
+		piece(self, Vector3(0.15 * side, 1.25, 0.14), Vector3(0.045, 0.23, 0.04), dark)
 	piece(self, Vector3(0.22, 1.11, 0.46), Vector3(0.17, 0.17, 0.51), Color("#213944"))
 	piece(self, Vector3(0.22, 1.13, 0.71), Vector3(0.12, 0.11, 0.22), Color("#fa9c53"))
 	flash = piece(self, Vector3(0.22, 1.13, 0.94), Vector3(0.18, 0.15, 0.26), Color("#fff073"))
@@ -53,11 +65,30 @@ func piece(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInst
 	instance.position = at
 	return instance
 
+func rounded(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	var shape := SphereMesh.new()
+	shape.radial_segments = 10
+	shape.rings = 5
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	shape.material = material
+	instance.mesh = shape
+	parent.add_child(instance)
+	instance.position = at
+	instance.scale = size
+	return instance
+
+func set_uniform(tint: Color) -> void:
+	uniform.albedo_color = tint
+	trim.albedo_color = tint.darkened(0.22)
+
 func update_actor(delta: float) -> void:
 	position = position.lerp(target, 1.0 - exp(-18.0 * delta))
 	rotation.y = lerp_angle(rotation.y, heading, 1.0 - exp(-19.0 * delta))
 	if walking:
-		step += delta * 15
+		step += delta * (20.0 if sprinting else 12.0)
+	scale.y = lerpf(scale.y, 0.70 if crouching else 1.0, minf(delta * 12, 1.0))
 	legs[0].rotation.x = lerpf(legs[0].rotation.x, sin(step) * 0.56 if walking else 0.0, minf(delta * 14, 1.0))
 	legs[1].rotation.x = -legs[0].rotation.x
 	flash_time = maxf(0.0, flash_time - delta)

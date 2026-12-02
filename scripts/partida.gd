@@ -27,6 +27,17 @@ var create_button: Button
 var join_button: Button
 var nickname: LineEdit
 var room_input: LineEdit
+var password: LineEdit
+var mode_picker: OptionButton
+var outfit_picker: OptionButton
+var shot_sound: AudioStreamWAV
+const OUTFITS := [Color("#eaa455"), Color("#52afae"), Color("#ad86cd")]
+var queue_actions: HBoxContainer
+var return_button: Button
+var resume_token := ""
+var resuming := false
+const MODES := ["solo", "dupla", "squad", "contra"]
+const FPS_OPTIONS := [30, 60, 90, 120]
 var session := WebSocketPeer.new()
 var pending := {}
 var peer_id := ""
@@ -59,7 +70,8 @@ func _ready() -> void:
 	preview = Actor.new()
 	add_child(preview)
 	preview.position = Vector3(6.85, 0, 11.2)
-	preview.build(GOLD, "")
+	preview.build(OUTFITS[clampi(int(config.get_value("player", "outfit", 0)), 0, 2)], "")
+	shot_sound = build_shot_sound()
 	preview.badge.hide()
 	create_ui()
 	ring = MeshInstance3D.new()
@@ -159,15 +171,40 @@ func create_ui() -> void:
 	label(titles, "ISLAND ARENA", 31)
 	label(titles, "BATTLE ROYALE  ·  ATÉ 8 JOGADORES", 12, GOLD)
 	room_name = label(stack, "Sala privada", 21)
-	nickname = field(stack, "Seu apelido", 20)
+	var profile_row := HBoxContainer.new()
+	stack.add_child(profile_row)
+	nickname = field(profile_row, "Seu apelido", 20)
+	nickname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	outfit_picker = OptionButton.new()
+	for outfit in ["Dourado", "Maré", "Orquídea"]:
+		outfit_picker.add_item(outfit)
+	profile_row.add_child(outfit_picker)
+	outfit_picker.select(clampi(int(config.get_value("player", "outfit", 0)), 0, 2))
+	outfit_picker.item_selected.connect(func(index):
+		preview.set_uniform(OUTFITS[index])
+		config.set_value("player", "outfit", index)
+		config.save(OPTIONS))
 	nickname.text = str(config.get_value("player", "name", ""))
-	create_button = button(stack, "Criar sala privada", func(): connect_action("create"), true)
+	var modes_row := HBoxContainer.new()
+	stack.add_child(modes_row)
+	mode_picker = OptionButton.new()
+	mode_picker.custom_minimum_size.x = 140
+	for title in ["BR Solo", "BR Dupla", "BR Squad", "Contra Squad"]:
+		mode_picker.add_item(title)
+	modes_row.add_child(mode_picker)
+	create_button = button(modes_row, "Criar sala", func(): connect_action("create"), true)
+	queue_actions = HBoxContainer.new()
+	stack.add_child(queue_actions)
+	button(queue_actions, "Buscar partida", func(): connect_action("queue"), true)
+	button(queue_actions, "Treinamento", func(): connect_action("training"))
 	var entry := HBoxContainer.new()
 	stack.add_child(entry)
 	room_input = field(entry, "Código do convite", 8)
 	room_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	room_input.text_submitted.connect(func(_value): connect_action("join"))
 	join_button = button(entry, "Entrar", func(): connect_action("join"))
+	password = field(stack, "Senha da sala (opcional)", 32)
+	password.secret = true
 	players_list = label(stack, "", 15)
 	players_list.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	players_list.custom_minimum_size.x = 310
@@ -180,7 +217,7 @@ func create_ui() -> void:
 	button(stack, "Configurações", open_settings)
 	var caption := label(lobby, "BAÍA DO FAROL", 26, INK)
 	caption.position = Vector2(415, 27)
-	var subtitle := label(lobby, "SALAS PRIVADAS  /  SOBREVIVÊNCIA SOLO", 13, GOLD)
+	var subtitle := label(lobby, "SOBREVIVÊNCIA  /  BAÍA DO FAROL", 13, GOLD)
 	subtitle.position = Vector2(416, 64)
 	hud = Hud.new()
 	root.add_child(hud)
@@ -192,23 +229,40 @@ func create_ui() -> void:
 	settings.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	settings.offset_left = -205
 	settings.offset_right = 205
-	settings.offset_top = -211
-	settings.offset_bottom = 211
+	settings.offset_top = -254
+	settings.offset_bottom = 254
 	var options := VBoxContainer.new()
 	options.add_theme_constant_override("separation", 4)
-	settings.add_child(options)
+	var scroll := ScrollContainer.new()
+	settings.add_child(scroll)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(options)
 	label(options, "Configurações", 25)
 	label(options, "Gráficos", 14, GOLD)
 	var quality := OptionButton.new()
-	for preset in ["Leve", "Equilibrado", "Alto"]:
+	for preset in ["Suave", "Padrão", "Alto", "Ultra"]:
 		quality.add_item(preset)
 	options.add_child(quality)
-	quality.select(clampi(int(config.get_value("settings", "quality", 1)), 0, 2))
+	quality.select(clampi(int(config.get_value("settings", "quality", 1)), 0, 3))
 	quality.item_selected.connect(func(index): save_setting("quality", index))
 	slider(options, "Sensibilidade da câmera", "sensitivity", 0.4, 2.2, 1.0)
 	slider(options, "Tamanho do HUD", "scale", 0.65, 1.35, 1.0)
 	slider(options, "Margem lateral dos controles", "margin", 0.05, 0.23, 0.08)
 	slider(options, "Altura dos controles", "vertical", 0.13, 0.42, 0.18)
+	slider(options, "Volume dos efeitos", "volume", 0.0, 1.0, 0.55)
+	slider(options, "Assistência de mira", "assist", 0.0, 1.0, 0.0)
+	slider(options, "Opacidade dos controles", "opacity", 0.30, 1.0, 0.9)
+	label(options, "Limite de FPS", 14, GOLD)
+	var fps := OptionButton.new()
+	for target in FPS_OPTIONS:
+		fps.add_item("%d FPS" % target)
+	options.add_child(fps)
+	fps.select(maxi(0, FPS_OPTIONS.find(config.get_value("settings", "fps", 60))))
+	fps.item_selected.connect(func(index): save_setting("fps", FPS_OPTIONS[index]))
+	return_button = button(options, "Sair da partida", func():
+		close_settings()
+		send({"type": "leave"}))
 	button(options, "Fechar", close_settings, true)
 	settings.hide()
 
@@ -229,7 +283,11 @@ func save_setting(key: String, value: Variant) -> void:
 	apply_config()
 
 func apply_config() -> void:
-	world.quality(clampi(int(config.get_value("settings", "quality", 1)), 0, 2))
+	var display_limit := int(roundf(DisplayServer.screen_get_refresh_rate()))
+	var requested := int(config.get_value("settings", "fps", 60))
+	Engine.max_fps = mini(requested, display_limit) if display_limit >= 30 else requested
+	hud.opacity = float(config.get_value("settings", "opacity", 0.90))
+	world.quality(clampi(int(config.get_value("settings", "quality", 1)), 0, 3))
 	hud.sensitivity = float(config.get_value("settings", "sensitivity", 1.0))
 	hud.hud_scale = float(config.get_value("settings", "scale", 1.0))
 	hud.margin = float(config.get_value("settings", "margin", 0.08))
@@ -237,6 +295,7 @@ func apply_config() -> void:
 
 func open_settings() -> void:
 	hud.reset_controls()
+	return_button.visible = phase == "match"
 	settings.show()
 	lobby.hide()
 	hud.menu.hide()
@@ -262,8 +321,10 @@ func set_phase(next: String) -> void:
 		item.queue_free()
 	loot.clear()
 	room_name.text = "Salas privadas" if home else "Sala  " + code
-	nickname.visible = home
-	create_button.visible = home
+	nickname.get_parent().visible = home
+	create_button.get_parent().visible = home
+	queue_actions.visible = home
+	password.visible = home
 	room_input.get_parent().visible = home
 	room_input.release_focus()
 	nickname.release_focus()
@@ -296,10 +357,14 @@ func connect_action(operation: String) -> void:
 	var name := nickname.text.strip_edges()
 	config.set_value("player", "name", name)
 	config.save(OPTIONS)
-	pending = {"type": operation, "code": join_code, "name": name}
+	pending = {"type": operation, "code": join_code, "name": name, "protocol": 2,
+		"mode": MODES[mode_picker.selected], "password": password.text, "outfit": outfit_picker.selected}
 	if session.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		flush_action()
 		return
+	open_connection()
+
+func open_connection() -> void:
 	screen_status.text = "Conectando ao servidor…"
 	connect_time = 0.0
 	session = WebSocketPeer.new()
@@ -333,7 +398,14 @@ func poll_connection(delta: float) -> void:
 				pending.clear()
 				screen_status.text = "Servidor indisponível. Tente novamente."
 		WebSocketPeer.STATE_CLOSED:
-			if not pending.is_empty() or phase != "home":
+			if not resume_token.is_empty() and not resuming:
+				resuming = true
+				pending = {"type": "resume", "token": resume_token}
+				open_connection()
+				return
+			if not pending.is_empty() or phase != "home" or resuming:
+				resume_token = ""
+				resuming = false
 				pending.clear()
 				peer_id = ""
 				code = ""
@@ -343,12 +415,21 @@ func poll_connection(delta: float) -> void:
 func receive(message: Dictionary) -> void:
 	match str(message.get("type", "")):
 		"error":
+			if resuming:
+				resume_token = ""
+				resuming = false
+				peer_id = ""
+				code = ""
+				set_phase("home")
 			screen_status.text = str(message.text)
 		"joined":
+			resuming = false
+			resume_token = str(message.get("token", ""))
 			peer_id = str(message.id)
 			code = str(message.code)
 			set_phase("lobby")
 		"left":
+			resume_token = ""
 			peer_id = ""
 			code = ""
 			state.clear()
@@ -356,8 +437,9 @@ func receive(message: Dictionary) -> void:
 		"state":
 			if message.code != code:
 				return
+			var previous_round := int(state.get("round", 0))
 			state = message
-			if phase != state.phase:
+			if phase != state.phase or (phase == "match" and previous_round != int(state.get("round", 0))):
 				set_phase(str(state.phase))
 			if phase == "match":
 				update_world()
@@ -367,42 +449,79 @@ func receive(message: Dictionary) -> void:
 func update_lobby() -> void:
 	var names: PackedStringArray = []
 	for player in state.players:
-		names.append(str(player.name) + (" ★" if player.id == state.host else ""))
+		var status := " ★" if player.id == state.host else ""
+		if not player.get("connected", true):
+			status += " (reconectando)"
+		names.append(str(player.name) + status)
 	players_list.text = "%d/8  •  %s" % [names.size(), ", ".join(names)]
-	lobby_action.disabled = state.host != peer_id or (phase == "lobby" and names.size() < 2)
+	var public_queue := bool(state.get("publicQueue", false))
+	room_name.text = "Fila pública" if public_queue else "Sala  " + code
+	copy_button.visible = phase == "lobby" and not public_queue
+	lobby_action.visible = not public_queue
+	var connected := 0
+	for player in state.players:
+		if player.get("connected", true):
+			connected += 1
+	lobby_action.disabled = state.host != peer_id or (phase == "lobby" and connected < 2)
 	lobby_action.text = "Nova partida" if phase == "result" else "Iniciar partida"
 	if phase == "result":
 		var winner := str(state.get("winner", ""))
-		screen_status.text = "Vitória de %s" % winner if not winner.is_empty() else "Sem sobreviventes"
+		screen_status.text = "Vitória de %s" % winner if not winner.is_empty() else ("Empate" if state.get("mode", "") == "contra" else "Sem sobreviventes")
+	elif public_queue:
+		screen_status.text = "Aguardando 8 jogadores para começar."
 	elif screen_status.text.is_empty():
 		screen_status.text = "Envie o código aos amigos." if state.host == peer_id else "Aguardando o anfitrião."
 
 func update_world() -> void:
 	var present := {}
 	var alive := 0
+	var my_team := -1
+	var team_mode := str(state.get("mode", "solo")) in ["dupla", "squad", "contra"]
+	for player in state.players:
+		if player.id == peer_id:
+			my_team = int(player.get("team", -1))
+			break
 	for player in state.players:
 		var id := str(player.id)
 		present[id] = true
-		var at := Vector3(player.x, 0, player.z)
+		var at := Vector3(player.x, float(player.get("y", 0)), player.z)
 		if not actors.has(id):
 			var actor: Node3D = Actor.new()
 			add_child(actor)
 			actor.position = at
-			actor.build(Color(COLORS[id.hash() % COLORS.size()]), str(player.name))
+			var tint := Color(COLORS[id.hash() % COLORS.size()])
+			if player.has("outfit"):
+				tint = OUTFITS[clampi(int(player.outfit), 0, 2)]
+			actor.build(tint, str(player.name))
+			actor.shot_audio = AudioStreamPlayer3D.new()
+			actor.shot_audio.stream = shot_sound
+			actor.shot_audio.max_distance = 35
+			actor.add_child(actor.shot_audio)
 			actor.badge.visible = id != peer_id
+			if team_mode:
+				var same_team := int(player.get("team", -2)) == my_team
+				actor.badge.modulate = Color("#80e8d5") if same_team else Color("#ffd6a5")
+				actor.badge.text = "%s [%d]" % [player.name, int(player.get("team", 0)) + 1]
 			actors[id] = actor
 		var actor: Node3D = actors[id]
 		actor.target = at
 		actor.heading = float(player.yaw) if id != peer_id else camera.yaw
 		actor.walking = bool(player.moving)
+		actor.sprinting = bool(player.get("sprint", false))
+		actor.crouching = bool(player.get("crouch", false))
 		actor.visible = int(player.hp) > 0
 		if actor.visible:
 			alive += 1
 		if float(player.shot) > actor.shot_stamp:
 			actor.shot_stamp = float(player.shot)
 			actor.flash_time = 0.11
+			var volume := float(config.get_value("settings", "volume", 0.55))
+			if volume > 0.0:
+				actor.shot_audio.volume_db = linear_to_db(volume)
+				actor.shot_audio.play()
 		if id == peer_id:
 			hud.health = float(player.hp)
+			hud.energy = float(player.get("energy", 100))
 			hud.map_position = Vector2(at.x, at.z)
 			hud.stats = "PV %d   •   Carga %d   •   +%d" % [player.hp, player.ammo, player.score]
 	for id in actors.keys():
@@ -416,6 +535,14 @@ func update_world() -> void:
 		hud.zone_warning = "Espectador"
 	elif hud.map_position.length() > hud.zone:
 		hud.zone_warning = "Volte para a zona segura!"
+	elif state.get("mode", "") == "training":
+		hud.zone_warning = "Treinamento · alvos reaparecem"
+	elif state.get("mode", "") == "contra":
+		var points: Array = state.get("roundScores", [0, 0])
+		hud.alive_stats = "Rodada %d  •  %d × %d" % [state.get("round", 1), points[0], points[1]]
+		if state.get("intermission", false):
+			var round_winner := int(state.get("roundWinner", -1))
+			hud.zone_warning = "Rodada empatada" if round_winner < 0 else "Rodada da equipe %d" % (round_winner + 1)
 	elif float(state.elapsed) < 15:
 		hud.zone_warning = "A zona fecha em %ds" % ceili(15.0 - float(state.elapsed))
 	var remaining := {}
@@ -437,6 +564,22 @@ func update_world() -> void:
 	if ring.mesh == null:
 		create_ring()
 	ring.scale = Vector3(hud.zone, 1, hud.zone)
+
+func build_shot_sound() -> AudioStreamWAV:
+	var effect := AudioStreamWAV.new()
+	effect.mix_rate = 22050
+	effect.format = AudioStreamWAV.FORMAT_16_BITS
+	var data := PackedByteArray()
+	data.resize(2640)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8132
+	for index in range(1320):
+		var t := float(index) / 22050.0
+		var wave := sin(TAU * (530.0 * t - 2900.0 * t * t))
+		var value := (wave * 0.35 + rng.randf_range(-0.28, 0.28)) * exp(-64.0 * t)
+		data.encode_s16(index * 2, int(value * 32767))
+	effect.data = data
+	return effect
 
 func create_ring() -> void:
 	var geometry := TorusMesh.new()
@@ -487,4 +630,9 @@ func _process(delta: float) -> void:
 		var direction: Vector3 = camera.forward()
 		var movement := direction.cross(Vector3.UP) * control.x - direction * control.y
 		send({"type": "input", "x": movement.x, "z": movement.z, "yaw": camera.yaw,
-			"fire": not settings.visible and (hud.firing or Input.is_physical_key_pressed(KEY_SPACE))})
+			"fire": not settings.visible and (hud.firing or Input.is_physical_key_pressed(KEY_SPACE)),
+			"jump": not settings.visible and (hud.jump_requested or Input.is_physical_key_pressed(KEY_E)),
+			"crouch": not settings.visible and (hud.crouching or Input.is_physical_key_pressed(KEY_CTRL)),
+			"sprint": not settings.visible and (hud.sprinting or Input.is_physical_key_pressed(KEY_SHIFT)),
+			"assist": float(config.get_value("settings", "assist", 0.0))})
+		hud.jump_requested = false

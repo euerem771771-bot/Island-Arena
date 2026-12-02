@@ -55,7 +55,8 @@ func _ready() -> void:
 func quality(level: int) -> void:
 	sun.shadow_enabled = level >= 1
 	vegetation.visible = level >= 1
-	environment.fog_enabled = level == 2
+	environment.fog_enabled = level >= 2
+	sun.directional_shadow_max_distance = 72 if level == 3 else 38
 	environment.fog_light_color = Color("#a8d9d4")
 	environment.fog_density = 0.006
 

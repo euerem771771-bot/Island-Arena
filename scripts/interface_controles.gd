@@ -3,6 +3,12 @@ extends Control
 signal settings_requested
 
 var moving := Vector2.ZERO
+var jump_requested := false
+var crouching := false
+var sprinting := false
+var opacity := 0.90
+var energy := 100.0
+var action_buttons: Array[Button] = []
 var look := Vector2.ZERO
 var firing := false
 var move_id := -1
@@ -30,15 +36,33 @@ func _ready() -> void:
 	menu.custom_minimum_size = Vector2(50, 42)
 	add_child(menu)
 	menu.pressed.connect(func(): settings_requested.emit())
+	for title in ["Pular", "Agachar", "Correr"]:
+		var action := Button.new()
+		action.text = title
+		action.focus_mode = Control.FOCUS_NONE
+		add_child(action)
+		action_buttons.append(action)
+	action_buttons[0].pressed.connect(func(): jump_requested = true)
+	action_buttons[1].toggle_mode = true
+	action_buttons[1].toggled.connect(func(active): crouching = active)
+	action_buttons[2].toggle_mode = true
+	action_buttons[2].toggled.connect(func(active): sprinting = active)
 	resized.connect(layout)
 	layout()
 
 func layout() -> void:
 	menu.position = Vector2(size.x - 70, 16)
 	menu.size = Vector2(50, 42)
+	for index in range(action_buttons.size()):
+		var action := action_buttons[index]
+		action.position = Vector2(size.x - 95, size.y * 0.40 + index * 42)
+		action.size = Vector2(80, 36)
 
 func reset_controls() -> void:
 	moving = Vector2.ZERO
+	jump_requested = false
+	action_buttons[1].button_pressed = false
+	action_buttons[2].button_pressed = false
 	look = Vector2.ZERO
 	firing = false
 	move_id = -1
@@ -56,7 +80,7 @@ func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or not menu.visible:
 		return
 	if event is InputEventScreenTouch:
-		if event.pressed and not menu.get_global_rect().has_point(event.position):
+		if event.pressed and not over_button(event.position):
 			if fire_id < 0 and event.position.distance_to(fire_center()) < 50 * hud_scale:
 				fire_id = event.index
 				firing = true
@@ -83,13 +107,22 @@ func _input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			mouse_aim = event.pressed
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			firing = event.pressed and not menu.get_global_rect().has_point(event.position)
+			firing = event.pressed and not over_button(event.position)
 	if event is InputEventMouseMotion and mouse_aim:
 		look += event.relative * sensitivity
 
+func over_button(point: Vector2) -> bool:
+	if menu.get_global_rect().has_point(point):
+		return true
+	for action in action_buttons:
+		if action.get_global_rect().has_point(point):
+			return true
+	return false
+
 func _draw() -> void:
 	var ink := Color("#fcf3df")
-	var shadow := Color("#142731de")
+	var shadow := Color("#142731")
+	shadow.a = opacity
 	var gold := Color("#f4bf69")
 	var pad := move_origin if move_id >= 0 else pad_center()
 	draw_circle(pad, 48 * hud_scale, shadow)
@@ -108,6 +141,7 @@ func _draw() -> void:
 	draw_string(ThemeDB.fallback_font, Vector2(27, 40), stats, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, ink)
 	draw_rect(Rect2(27, 50, 236, 10), Color("#42515c"))
 	draw_rect(Rect2(27, 50, clampf(health, 0.0, 100.0) * 2.36, 10), Color("#6dd1a4"))
+	draw_rect(Rect2(27, 63, clampf(energy, 0.0, 100.0) * 2.36, 4), gold)
 	var radar := Vector2(size.x - 49, 105)
 	draw_circle(radar, 33, shadow)
 	draw_arc(radar, zone / 49.0 * 29.0, 0, TAU, 40, gold, 2, true)

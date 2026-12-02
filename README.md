@@ -26,3 +26,13 @@ Com o servidor local em execução, teste o fluxo do cliente com dois jogadores 
 ```sh
 godot --headless --path . --script tests/client_smoke.gd -- --server=ws://127.0.0.1:8080/play
 ```
+
+## Modos e controles
+
+- **BR Solo, Dupla e Squad** são selecionáveis na tela inicial. Nas variantes em equipe, o servidor distribui os participantes e protege aliados do fogo amigo. O último grupo vivo vence.
+- **Contra Squad casual** é disputado em duas equipes. A primeira a vencer três rodadas ganha, com limite de sete rodadas. As rodadas usam o setor central da ilha e dão uma carga inicial igual para todos.
+- **Buscar partida** entra na fila do modo selecionado. A partida pública começa automaticamente com oito jogadores. **Criar sala** abre uma sala privada com senha opcional, compartilhada junto ao código.
+- **Treinamento** abre uma sessão individual online com três alvos que reaparecem e carga ilimitada.
+- **Corrida, salto e agachamento** têm controles na tela. No teclado, use Shift, E e Ctrl. A corrida consome energia, recuperada ao parar de correr.
+- O ajuste de FPS limita a renderização no cliente e respeita a taxa de atualização informada pelo sistema. A taxa efetiva depende do dispositivo.
+- A reconexão usa um token temporário e reserva a vaga por 30 segundos após a desconexão ser detectada. A sessão depende da instância do servidor ficar ativa.
