@@ -270,6 +270,7 @@ func set_phase(next: String) -> void:
 	players_list.visible = not home
 	copy_button.visible = phase == "lobby"
 	lobby_action.visible = not home
+	lobby_action.disabled = true
 	leave_button.visible = not home
 	screen_status.text = "Crie uma sala ou use o código de um amigo." if home else ""
 	if playing:
@@ -438,18 +439,16 @@ func update_world() -> void:
 	ring.scale = Vector3(hud.zone, 1, hud.zone)
 
 func create_ring() -> void:
-	var geometry := ImmediateMesh.new()
+	var geometry := TorusMesh.new()
+	geometry.inner_radius = 0.994
+	geometry.outer_radius = 1.006
+	geometry.rings = 64
+	geometry.ring_segments = 4
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.albedo_color = Color("#ffd172")
-	geometry.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP, material)
-	for index in range(97):
-		var angle := float(index) * TAU / 96.0
-		var edge := Vector3(sin(angle), 0, cos(angle))
-		geometry.surface_add_vertex(edge * 0.995 + Vector3.UP * 0.045)
-		geometry.surface_add_vertex(edge * 1.005 + Vector3.UP * 0.045)
-	geometry.surface_end()
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	geometry.material = material
+	ring.position.y = 0.05
 	ring.mesh = geometry
 
 func desktop_movement() -> Vector2:

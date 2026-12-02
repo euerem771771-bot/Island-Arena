@@ -20,3 +20,9 @@ godot --path . -- --server=ws://127.0.0.1:8080/play
 ```
 
 O APK usa `wss://island-arena-771.onrender.com/play` por padrão.
+
+Com o servidor local em execução, teste o fluxo do cliente com dois jogadores e toques simulados:
+
+```sh
+godot --headless --path . --script tests/client_smoke.gd -- --server=ws://127.0.0.1:8080/play
+```
