@@ -95,7 +95,7 @@ function prepareRound(room) {
       [x, z] = [Math.sin(angle) * 72, Math.cos(angle) * 72];
     }
     Object.assign(player, {
-      weapon: 0, credits: 450, kits: 2, healTime: 0, aimPitch: 0, lastHit: null,
+      weapon: 0, credits: 450, kits: 2, healTime: 0, aimPitch: 0, stance: 1, gait: 0, legAngle: 0, lastHit: null,
       x, z, team, y: 0, vy: 0, jump: false, crouch: false, sprint: false, assist: 0, energy: 100, yaw: Math.atan2(-x, -z), hp: 100, ammo: 28, score: 0,
       mx: 0, mz: 0, fire: false, lastInput: 0, nextShot: 0, moving: false
     });
@@ -187,7 +187,19 @@ function advance(room, now) {
   const shrink = room.mode === 'contra' ? 1.15 : room.modern ? 0.70 : 0.48;
   room.radius = room.mode === 'training' ? initialRadius : Math.max(3, initialRadius - Math.max(0, room.elapsed - 15) * shrink);
   for (const player of room.players.values()) {
-    if (!player.hp || player.target) continue;
+    if (player.target) {
+      if (player.id === 'target-1') {
+        player.x = 5 + Math.sin(room.elapsed * 1.5) * 2.3;
+        player.moving = true;
+        player.legAngle = Math.sin(room.elapsed * 12) * 0.56;
+        player.yaw = Math.cos(room.elapsed * 1.5) > 0 ? Math.PI / 2 : -Math.PI / 2;
+      } else if (player.id === 'target-2') {
+        player.y = Math.max(0, Math.sin(room.elapsed * 2) * 0.8);
+        player.stance = 0.85 + 0.15 * Math.sin(room.elapsed * 2);
+      }
+      continue;
+    }
+    if (!player.hp) continue;
     if (now - player.lastInput > 500) Object.assign(player, { mx: 0, mz: 0, fire: false, jump: false, sprint: false });
     const running = player.sprint && !player.crouch && player.energy > 0 && Math.hypot(player.mx, player.mz) > 0;
     const speed = player.crouch ? 4 : running ? 10 : 7.4;
@@ -208,6 +220,10 @@ function advance(room, now) {
     }
     player.jump = false;
     player.moving = player.x !== previousX || player.z !== previousZ;
+    player.stance += ((player.crouch ? 0.70 : 1) - player.stance) * (1 - Math.exp(-12 * delta));
+    if (player.moving) player.gait += (running ? 20 : 12) * delta;
+    const swing = player.moving ? Math.sin(player.gait) * 0.56 : 0;
+    player.legAngle += (swing - player.legAngle) * (1 - Math.exp(-14 * delta));
     if (Math.hypot(player.x, player.z) > room.radius) player.hp = Math.max(0, player.hp - delta * 10);
     if (!player.hp) continue;
     room.loot = room.loot.filter(item => {
@@ -393,7 +409,7 @@ setInterval(() => {
       players: [...room.players.values()].map(player => ({
         id: player.id, name: player.name, outfit: player.outfit, connected: !player.disconnectedUntil,
         ...(playing ? { x: player.x, y: player.y, z: player.z, team: player.team, energy: Math.floor(player.energy),
-          sprint: !!player.running, crouch: !!player.crouch, yaw: player.yaw,
+          sprint: !!player.running, crouch: !!player.crouch, stance: player.stance ?? 1, legAngle: player.legAngle ?? 0, yaw: player.yaw,
           hp: Math.ceil(player.hp), ammo: player.ammo, score: player.score, weapon: player.weapon, credits: player.credits, kits: player.kits, healTime: player.healTime,
           moving: player.hp > 0 && !!player.moving, shot: player.nextShot } : {})
       })),

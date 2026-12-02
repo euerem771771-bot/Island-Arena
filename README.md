@@ -42,3 +42,13 @@ godot --headless --path . --script tests/client_smoke.gd -- --server=ws://127.0.
 O cliente 0.2.0 usa o protocolo 3. Salas e filas da versão anterior continuam separadas para que todos os jogadores de cada partida vejam o mesmo mapa. No BR, os grupos surgem em setores afastados da ilha ampliada. Quatro casas têm portas abertas, vãos de janela, escada e segundo andar. Contra Squad continua concentrado na arena central.
 
 As partidas têm 12 segundos para escolher um equipamento no arsenal. Há 11 armas fictícias e 450 créditos por rodada. Cada jogador equipa uma arma; trocar durante a preparação devolve o valor da anterior. O treinamento também permite trocar de arma. Use **Mira** para aproximar a câmera e **Kit** para se curar em 1,7 segundo. Caminhar, saltar ou disparar cancela a cura antes de consumir o item. Os números de acerto aparecem em vermelho para cabeça e amarelo para corpo.
+
+## Mira e câmera
+
+Use **Mira** para alternar entre ponto vermelho, 2×, 4×, precisão e câmera padrão. Segure **Olhar** e arraste para observar os arredores sem mudar o rumo da mira. No PC, segure Alt e arraste com o botão direito. O FOV pode ser ajustado de 50 a 95 graus.
+
+As sete sensibilidades usam uma escala de 0 a 200 e são salvas no aparelho. Geral controla a câmera aberta; Mira padrão regula o arrasto durante disparos nessa visão. Os outros perfis se aplicam à lente ou à olhadinha. A assistência ajustável reduz suavemente a velocidade do arrasto perto de um oponente visível. O servidor valida cada trajetória e classifica os acertos em cabeça, peito e membros. O treinamento oferece alvos estático, lateral e com variação de altura.
+
+```sh
+godot --headless --path . --script tests/aim_smoke.gd
+```

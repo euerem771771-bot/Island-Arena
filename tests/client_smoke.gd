@@ -68,6 +68,14 @@ func exercise() -> void:
 	host.open_settings()
 	host.save_setting("quality", 0)
 	host.save_setting("scale", 0.85)
+	host.save_setting("fov", 80)
+	host.save_setting("aim_4x", 147)
+	var saved := ConfigFile.new()
+	saved.load("user://island_arena.cfg")
+	if not is_equal_approx(host.camera.fov_base, 80.0) or int(saved.get_value("settings", "aim_4x", 0)) != 147:
+		push_error("Aim and FOV values were not saved")
+		quit(1)
+		return
 	if host.world.vegetation.visible or not is_equal_approx(host.hud.hud_scale, 0.85):
 		push_error("Settings were not applied")
 		quit(1)

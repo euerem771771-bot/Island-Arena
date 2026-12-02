@@ -5,7 +5,8 @@ var heading := 0.0
 var walking := false
 var sprinting := false
 var crouching := false
-var step := 0.0
+var stance_target := 1.0
+var leg_target := 0.0
 var legs: Array[Node3D] = []
 var flash: MeshInstance3D
 var badge: Label3D
@@ -124,13 +125,10 @@ func equip(index: int) -> void:
 func update_actor(delta: float) -> void:
 	position = position.lerp(target, 1.0 - exp(-18.0 * delta))
 	rotation.y = lerp_angle(rotation.y, heading, 1.0 - exp(-19.0 * delta))
-	if walking:
-		step += delta * (20.0 if sprinting else 12.0)
-	scale.y = lerpf(scale.y, 0.70 if crouching else 1.0, minf(delta * 12, 1.0))
-	legs[0].rotation.x = lerpf(legs[0].rotation.x, sin(step) * 0.56 if walking else 0.0, minf(delta * 14, 1.0))
+	scale.y = lerpf(scale.y, stance_target, 1.0 - exp(-25.0 * delta))
+	legs[0].rotation.x = lerpf(legs[0].rotation.x, leg_target, 1.0 - exp(-26.0 * delta))
 	legs[1].rotation.x = -legs[0].rotation.x
 	flash_time = maxf(0.0, flash_time - delta)
 	flash.visible = flash_time > 0.0
 	heal_motion += delta * 12.0
 	weapon_root.rotation.x = lerpf(weapon_root.rotation.x, (0.9 + sin(heal_motion) * 0.14) if healing else 0.0, minf(1.0, delta * 12.0))
-	rig.rotation.x = lerpf(rig.rotation.x, 0.13 if healing else 0.0, minf(1.0, delta * 10.0))

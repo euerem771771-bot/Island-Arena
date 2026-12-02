@@ -31,6 +31,12 @@ var password: LineEdit
 var mode_picker: OptionButton
 var outfit_picker: OptionButton
 var shot_sound: AudioStreamWAV
+var hit_audio := AudioStreamPlayer.new()
+var hit_sounds := {}
+var aim_enemies: Array = []
+const AIM_KEYS := ["aim_general", "aim_standard", "aim_red_dot", "aim_2x", "aim_4x", "aim_precision", "aim_glance"]
+const AIM_LABELS := ["Geral", "Mira padrão", "Ponto vermelho", "Mira 2×", "Mira 4×", "Mira de precisão", "Olhadinha"]
+const AIM_DEFAULTS := [100, 90, 75, 60, 42, 30, 100]
 var arsenal: Array
 var shop: PanelContainer
 var shop_status: Label
@@ -73,8 +79,7 @@ func _ready() -> void:
 	camera = Orbit.new()
 	add_child(camera)
 	var island: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://arena/island.json"))
-	camera.cover = island.cover
-	camera.buildings = island.buildings
+	camera.set_map(island.cover, island.buildings)
 	arsenal = island.arsenal
 	camera.current = true
 	camera.fov = 67
@@ -84,6 +89,9 @@ func _ready() -> void:
 	preview.position = Vector3(6.85, 0, 11.2)
 	preview.build(OUTFITS[clampi(int(config.get_value("player", "outfit", 0)), 0, 2)], "")
 	shot_sound = build_shot_sound()
+	add_child(hit_audio)
+	hit_sounds = {"head": build_hit_sound(920.0), "chest": build_hit_sound(570.0), "limb": build_hit_sound(330.0)}
+	Input.use_accumulated_input = false
 	preview.badge.hide()
 	preview_platform = world.disc(self, preview.position + Vector3.DOWN * 0.025, 0.95, 0.055, Color("#416e73"), 24)
 	create_ui()
@@ -285,12 +293,15 @@ func create_ui() -> void:
 	options.add_child(quality)
 	quality.select(clampi(int(config.get_value("settings", "quality", 1)), 0, 3))
 	quality.item_selected.connect(func(index): save_setting("quality", index))
-	slider(options, "Sensibilidade da câmera", "sensitivity", 0.4, 2.2, 1.0)
+	label(options, "Sensibilidade", 16, GOLD)
+	for index in range(AIM_KEYS.size()):
+		slider(options, AIM_LABELS[index], AIM_KEYS[index], 0, 200, aim_value(index), 1)
+	slider(options, "Campo de visão", "fov", 50, 95, 67, 1)
 	slider(options, "Tamanho do HUD", "scale", 0.65, 1.35, 1.0)
 	slider(options, "Margem lateral dos controles", "margin", 0.05, 0.23, 0.08)
 	slider(options, "Altura dos controles", "vertical", 0.13, 0.42, 0.18)
 	slider(options, "Volume dos efeitos", "volume", 0.0, 1.0, 0.55)
-	slider(options, "Assistência de mira", "assist", 0.0, 1.0, 0.0)
+	slider(options, "Assistência de mira", "assist", 0.0, 1.0, 0.45)
 	slider(options, "Opacidade dos controles", "opacity", 0.30, 1.0, 0.9)
 	label(options, "Limite de FPS", 14, GOLD)
 	var fps := OptionButton.new()
@@ -305,16 +316,21 @@ func create_ui() -> void:
 	button(options, "Fechar", close_settings, true)
 	settings.hide()
 
-func slider(parent: Control, title: String, key: String, minimum: float, maximum: float, initial: float) -> void:
-	label(parent, title, 14, GOLD)
+func slider(parent: Control, title: String, key: String, minimum: float, maximum: float, initial: float, increment: float = 0.01) -> void:
+	var caption := label(parent, title, 14, GOLD)
 	var item := HSlider.new()
 	item.min_value = minimum
 	item.max_value = maximum
-	item.step = 0.01
+	item.step = increment
 	item.value = float(config.get_value("settings", key, initial))
 	item.custom_minimum_size.y = 25
 	parent.add_child(item)
-	item.value_changed.connect(func(value): save_setting(key, value))
+	if increment == 1:
+		caption.text = "%s  %d" % [title, item.value]
+	item.value_changed.connect(func(value):
+		if increment == 1:
+			caption.text = "%s  %d" % [title, value]
+		save_setting(key, value))
 
 func save_setting(key: String, value: Variant) -> void:
 	config.set_value("settings", key, value)
@@ -327,10 +343,11 @@ func apply_config() -> void:
 	Engine.max_fps = mini(requested, display_limit) if display_limit >= 30 else requested
 	hud.opacity = float(config.get_value("settings", "opacity", 0.90))
 	world.quality(clampi(int(config.get_value("settings", "quality", 1)), 0, 3))
-	hud.sensitivity = float(config.get_value("settings", "sensitivity", 1.0))
+	camera.fov_base = clampf(float(config.get_value("settings", "fov", 67)), 50, 95)
 	hud.hud_scale = float(config.get_value("settings", "scale", 1.0))
 	hud.margin = float(config.get_value("settings", "margin", 0.08))
 	hud.vertical = float(config.get_value("settings", "vertical", 0.18))
+	hud.layout()
 
 func open_settings() -> void:
 	hud.reset_controls()
@@ -533,8 +550,14 @@ func update_world() -> void:
 		last_hit = int(hit.id)
 		hit_target = str(hit.target)
 		hud.hit_text = str(hit.damage)
-		hud.hit_head = bool(hit.head)
+		hud.hit_region = str(hit.get("region", "head" if hit.get("head", false) else "chest"))
+		var volume := float(config.get_value("settings", "volume", 0.55))
+		if volume > 0 and hit_sounds.has(hud.hit_region):
+			hit_audio.stream = hit_sounds[hud.hit_region]
+			hit_audio.volume_db = linear_to_db(volume) - 5.0
+			hit_audio.play()
 		hud.hit_time = 0.8
+	aim_enemies.clear()
 	var present := {}
 	var alive := 0
 	var my_team := -1
@@ -573,6 +596,10 @@ func update_world() -> void:
 		actor.equip(int(player.get("weapon", 0)))
 		actor.healing = float(player.get("healTime", 0)) > 0
 		actor.crouching = bool(player.get("crouch", false))
+		actor.stance_target = float(player.get("stance", 0.7 if actor.crouching else 1.0))
+		actor.leg_target = float(player.get("legAngle", 0.0))
+		if id != peer_id and int(player.hp) > 0 and int(player.get("team", -1)) != my_team:
+			aim_enemies.append(actor)
 		actor.visible = int(player.hp) > 0
 		if actor.visible:
 			alive += 1
@@ -635,6 +662,25 @@ func update_world() -> void:
 		create_ring()
 	ring.scale = Vector3(hud.zone, 1, hud.zone)
 
+func aim_value(index: int) -> float:
+	var base := float(AIM_DEFAULTS[index])
+	if index == 0:
+		base = clampf(float(config.get_value("settings", "sensitivity", 1.0)) * 100.0, 0.0, 200.0)
+	return clampf(float(config.get_value("settings", AIM_KEYS[index], base)), 0.0, 200.0)
+
+func build_hit_sound(frequency: float) -> AudioStreamWAV:
+	var stream := AudioStreamWAV.new()
+	stream.mix_rate = 16000
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	var data := PackedByteArray()
+	data.resize(1600)
+	for index in range(800):
+		var t := float(index) / 16000.0
+		var value := sin(TAU * frequency * t) * exp(-74.0 * t) * minf(1.0, t * 1400.0)
+		data.encode_s16(index * 2, int(value * 18500))
+	stream.data = data
+	return stream
+
 func build_shot_sound() -> AudioStreamWAV:
 	var effect := AudioStreamWAV.new()
 	effect.mix_rate = 22050
@@ -683,22 +729,42 @@ func _process(delta: float) -> void:
 	shop.visible = show_armory and not settings.visible and (training or prep_time > 0)
 	if shop.visible:
 		shop_status.text = "Treinamento · escolha sua arma" if training else "%d s   ·   %d créditos restantes" % [ceili(prep_time), credits]
+	var self_actor: Node3D = actors.get(peer_id)
+	var glance: bool = hud.glance_id >= 0 or Input.is_physical_key_pressed(KEY_ALT)
+	camera.free_look = glance
 	if not settings.visible and not shop.visible:
-		camera.yaw = wrapf(camera.yaw - hud.look.x * (0.0033 if hud.scoped else 0.006), -PI, PI)
-		camera.pitch = clampf(camera.pitch + hud.look.y * (0.0030 if hud.scoped else 0.005), -0.14, 1.06)
+		if glance:
+			var motion: Vector2 = hud.glance_motion + hud.look
+			camera.aim_input(motion, aim_value(6) / 100.0, 1.0, true)
+		else:
+			var profile: int = hud.lens + 1 if hud.lens > 0 else (1 if hud.firing or Input.is_physical_key_pressed(KEY_SPACE) else 0)
+			var targets: Array[Vector3] = []
+			var strength := float(config.get_value("settings", "assist", 0.45))
+			var amount: Vector2 = hud.look
+			var origin := Vector3.ZERO
+			if strength > 0 and self_actor != null and self_actor.visible and amount != Vector2.ZERO:
+				origin = self_actor.position + Vector3.UP * 1.31 * self_actor.scale.y
+				for enemy in aim_enemies:
+					targets.append(enemy.position + Vector3.UP * 1.13 * enemy.scale.y)
+			var gain := aim_value(profile) / 100.0
+			var zoom_gain: float = [1.0, 0.80, 0.57, 0.37, 0.27][hud.lens]
+			var chunks := clampi(ceili(amount.length() / 8.0), 1, 24) if not targets.is_empty() else 1
+			for _index in range(chunks):
+				camera.aim_input(amount / chunks, gain * zoom_gain, camera.assist_gain(origin, targets, strength), false)
 	hud.look = Vector2.ZERO
+	hud.glance_motion = Vector2.ZERO
 	for actor in actors.values():
 		actor.update_actor(delta)
-	var self_actor: Node3D = actors.get(peer_id)
 	if self_actor != null:
 		if not self_actor.visible:
 			for actor in actors.values():
 				if actor.visible:
 					self_actor = actor
 					break
-		camera.scoped = hud.scoped
-		camera.orbit(self_actor.position, delta, self_actor.crouching)
-		hud.aim_point = camera.unproject_position(camera.tracked + Vector3.UP * (0.88 if self_actor.crouching else 1.31) + camera.aim_vector() * 40)
+		camera.lens = hud.lens
+		camera.orbit(self_actor.position, delta, self_actor.scale.y)
+		var crosshair: Vector3 = camera.tracked + Vector3.UP * 1.31 * camera.stance + camera.aim_vector() * 35
+		hud.aim_point = hud.size / 2.0 if glance else camera.unproject_position(crosshair)
 	hud.hit_time = maxf(0.0, hud.hit_time - delta)
 	if hud.hit_time > 0.0 and actors.has(hit_target):
 		var marker: Vector3 = actors[hit_target].position + Vector3.UP * 2.2
@@ -712,9 +778,8 @@ func _process(delta: float) -> void:
 		var direction: Vector3 = camera.forward()
 		var movement := direction.cross(Vector3.UP) * control.x - direction * control.y
 		send({"type": "input", "x": movement.x, "z": movement.z, "yaw": camera.yaw, "pitch": camera.shoot_pitch(),
-			"fire": not blocked_input and (hud.firing or Input.is_physical_key_pressed(KEY_SPACE)),
+			"fire": not blocked_input and not glance and (hud.firing or Input.is_physical_key_pressed(KEY_SPACE)),
 			"jump": not blocked_input and (hud.jump_requested or Input.is_physical_key_pressed(KEY_E)),
 			"crouch": not blocked_input and (hud.crouching or Input.is_physical_key_pressed(KEY_CTRL)),
-			"sprint": not blocked_input and (hud.sprinting or Input.is_physical_key_pressed(KEY_SHIFT)),
-			"assist": float(config.get_value("settings", "assist", 0.0))})
+			"sprint": not blocked_input and (hud.sprinting or Input.is_physical_key_pressed(KEY_SHIFT))})
 		hud.jump_requested = false

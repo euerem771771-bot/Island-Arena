@@ -1,5 +1,6 @@
 'use strict';
 
+const { entry, hitPlayer } = require('./hitboxes.cjs');
 const island = require('../arena/island.json');
 const blocks = island.buildings;
 const radius = island.radius;
@@ -60,45 +61,36 @@ function fire(room, player, opponents, yaw) {
   player.nextShot = room.elapsed + delay;
   if (room.mode !== 'training') player.ammo--;
   const pitch = player.aimPitch;
-  if (player.assist > 0) {
-    let best = 0.018 * player.assist;
-    for (const candidate of opponents) {
-      const dx = candidate.x - player.x;
-      const dz = candidate.z - player.z;
-      const distance = Math.hypot(dx, dz);
-      if (distance < 1 || distance > range || Math.abs(player.y - candidate.y) > 1.2) continue;
-      const bearing = Math.atan2(dx, dz);
-      const error = Math.abs(Math.atan2(Math.sin(bearing - player.yaw), Math.cos(bearing - player.yaw)));
-      if (error < best) {
-        best = error;
-        yaw = bearing;
-      }
+  const origin = [player.x, player.y + 1.31 * (player.stance || (player.crouch ? 0.7 : 1)), player.z];
+  const direction = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+  let closest = range;
+  if (direction[1] < 0) closest = Math.min(closest, -origin[1] / direction[1]);
+  for (const [x, z, w, h, d] of island.cover) {
+    closest = Math.min(closest, entry(origin, direction, [x, h / 2, z], [w / 2, h / 2, d / 2], closest));
+  }
+  if (room.mode !== 'contra') {
+    for (const [x, y, z, w, h, d] of blocks) {
+      closest = Math.min(closest, entry(origin, direction, [x, y, z], [w / 2, h / 2, d / 2], closest));
     }
   }
-  const start = player.y + (player.crouch ? 0.88 : 1.31);
-  const dx = Math.sin(yaw) * Math.cos(pitch);
-  const dz = Math.cos(yaw) * Math.cos(pitch);
-  const dy = Math.sin(pitch);
-  for (let distance = 0.35; distance <= range; distance += 0.20) {
-    const x = player.x + dx * distance;
-    const z = player.z + dz * distance;
-    const y = start + dy * distance;
-    if (y < 0 || intersects(x, y, z, 0, room)) break;
-    for (const target of opponents) {
-      const height = target.crouch ? 1.20 : 1.84;
-      const hitHeight = y - target.y;
-      if (hitHeight <= 0.10 || hitHeight > height || Math.hypot(x - target.x, z - target.z) > 0.61) continue;
-      const head = hitHeight > height - 0.30;
-      const damage = Math.round(body * (head ? multiplier : 1));
-      target.hp = Math.max(0, target.hp - damage);
-      if (!target.hp) {
-        player.score++;
-        if (target.target) target.hp = 100;
-      }
-      player.lastHit = { id: ++room.hitSequence, target: target.id, damage, head };
-      return;
-    }
+  let hit;
+  let region;
+  for (const target of opponents) {
+    const result = hitPlayer(origin, direction, target, closest);
+    if (!result) continue;
+    closest = result.distance;
+    region = result.region;
+    hit = target;
   }
+  if (!hit) return;
+  const head = region === 'head';
+  const damage = Math.round(body * (head ? multiplier : region === 'limb' ? 0.72 : 1));
+  hit.hp = Math.max(0, hit.hp - damage);
+  if (!hit.hp) {
+    player.score++;
+    if (hit.target) hit.hp = 100;
+  }
+  player.lastHit = { id: ++room.hitSequence, target: hit.id, damage, head, region };
 }
 
 function heal(player, delta) {
