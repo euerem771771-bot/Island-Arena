@@ -4,6 +4,13 @@ signal settings_requested
 
 var moving := Vector2.ZERO
 var jump_requested := false
+signal kit_requested
+var scoped := false
+var heal_time := 0.0
+var hit_text := ""
+var hit_head := false
+var hit_time := 0.0
+var hit_position := Vector2.ZERO
 var crouching := false
 var sprinting := false
 var opacity := 0.90
@@ -36,7 +43,7 @@ func _ready() -> void:
 	menu.custom_minimum_size = Vector2(50, 42)
 	add_child(menu)
 	menu.pressed.connect(func(): settings_requested.emit())
-	for title in ["Pular", "Agachar", "Correr"]:
+	for title in ["Pular", "Agachar", "Correr", "Mira", "Kit"]:
 		var action := Button.new()
 		action.text = title
 		action.focus_mode = Control.FOCUS_NONE
@@ -47,6 +54,9 @@ func _ready() -> void:
 	action_buttons[1].toggled.connect(func(active): crouching = active)
 	action_buttons[2].toggle_mode = true
 	action_buttons[2].toggled.connect(func(active): sprinting = active)
+	action_buttons[3].toggle_mode = true
+	action_buttons[3].toggled.connect(func(active): scoped = active)
+	action_buttons[4].pressed.connect(func(): kit_requested.emit())
 	resized.connect(layout)
 	layout()
 
@@ -55,14 +65,17 @@ func layout() -> void:
 	menu.size = Vector2(50, 42)
 	for index in range(action_buttons.size()):
 		var action := action_buttons[index]
-		action.position = Vector2(size.x - 95, size.y * 0.40 + index * 42)
-		action.size = Vector2(80, 36)
+		var column := index % 2
+		var row := index / 2
+		action.position = Vector2(size.x - 175 + column * 78, size.y * 0.35 + row * 43)
+		action.size = Vector2(73, 38)
 
 func reset_controls() -> void:
 	moving = Vector2.ZERO
 	jump_requested = false
 	action_buttons[1].button_pressed = false
 	action_buttons[2].button_pressed = false
+	action_buttons[3].button_pressed = false
 	look = Vector2.ZERO
 	firing = false
 	move_id = -1
@@ -142,7 +155,19 @@ func _draw() -> void:
 	draw_rect(Rect2(27, 50, 236, 10), Color("#42515c"))
 	draw_rect(Rect2(27, 50, clampf(health, 0.0, 100.0) * 2.36, 10), Color("#6dd1a4"))
 	draw_rect(Rect2(27, 63, clampf(energy, 0.0, 100.0) * 2.36, 4), gold)
+	if scoped:
+		draw_arc(aim_point, 38, 0, TAU, 48, ink, 1.5, true)
+	if heal_time > 0.0:
+		var meter := Rect2(size.x * 0.5 - 100, size.y * 0.73, 200, 14)
+		draw_rect(meter, shadow)
+		draw_rect(Rect2(meter.position, Vector2(200 * clampf(1.0 - heal_time / 1.7, 0.0, 1.0), 14)), Color("#6dd1a4"))
+		draw_string(ThemeDB.fallback_font, meter.position + Vector2(0, -7), "Curando · %.1fs" % heal_time, HORIZONTAL_ALIGNMENT_CENTER, 200, 16, ink)
+	if hit_time > 0.0:
+		var tint := Color("#ff5656") if hit_head else Color("#ffdc62")
+		var hit_at := hit_position + Vector2(-40, -22 - 35 * (0.8 - hit_time))
+		draw_string(ThemeDB.fallback_font, hit_at + Vector2(1, 2), hit_text, HORIZONTAL_ALIGNMENT_CENTER, 80, 31, Color("#241b1b"))
+		draw_string(ThemeDB.fallback_font, hit_at, hit_text, HORIZONTAL_ALIGNMENT_CENTER, 80, 31, tint)
 	var radar := Vector2(size.x - 49, 105)
 	draw_circle(radar, 33, shadow)
-	draw_arc(radar, zone / 49.0 * 29.0, 0, TAU, 40, gold, 2, true)
-	draw_circle(radar + map_position / 49.0 * 29.0, 3.5, ink)
+	draw_arc(radar, zone / 85.0 * 29.0, 0, TAU, 40, gold, 2, true)
+	draw_circle(radar + map_position / 85.0 * 29.0, 3.5, ink)

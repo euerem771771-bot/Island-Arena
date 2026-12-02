@@ -8,6 +8,7 @@ var sun: DirectionalLight3D
 var environment: Environment
 var vegetation: Node3D
 var materials := {}
+var houses := Node3D.new()
 
 func _ready() -> void:
 	environment = Environment.new()
@@ -31,25 +32,33 @@ func _ready() -> void:
 	sun.light_energy = 1.05
 	add_child(sun)
 	disc(self, Vector3(0, -0.55, 0), 155, 0.25, Color("#258d9c"), 64)
-	disc(self, Vector3(0, -0.34, 0), 56, 0.18, Color("#67c4b8"), 64)
-	disc(self, Vector3(0, -0.20, 0), 52, 0.24, SAND, 64)
-	disc(self, Vector3(0, -0.07, 0), 47, 0.14, GRASS, 64)
+	disc(self, Vector3(0, -0.34, 0), 93, 0.18, Color("#67c4b8"), 64)
+	disc(self, Vector3(0, -0.20, 0), 89, 0.24, SAND, 64)
+	disc(self, Vector3(0, -0.07, 0), 83, 0.14, GRASS, 64)
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://arena/island.json"))
 	for cover in data.cover:
 		structure(cover)
+	add_child(houses)
+	for part in data.buildings:
+		var tone := Color("#d6af85")
+		match str(part[6]):
+			"roof": tone = TEAL
+			"floor": tone = WOOD
+			"step": tone = Color("#9a6948")
+		box(houses, Vector3(part[0], part[1], part[2]), Vector3(part[3], part[4], part[5]), tone)
 	vegetation = Node3D.new()
 	add_child(vegetation)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 21831
 	for i in range(34):
 		var angle := TAU * float(i) / 34.0
-		var radius := rng.randf_range(42, 48)
+		var radius := rng.randf_range(73, 81)
 		palm(Vector3(cos(angle) * radius, 0, sin(angle) * radius), angle)
 	for i in range(95):
-		var point := Vector3(rng.randf_range(-48, 48), 0.04, rng.randf_range(-48, 48))
-		if point.length() < 48:
+		var point := Vector3(rng.randf_range(-82, 82), 0.04, rng.randf_range(-82, 82))
+		if point.length() < 83:
 			var size := rng.randf_range(0.1, 0.35)
-			var tint := Color("#76a574") if point.length() < 46 else Color("#fff0b6")
+			var tint := Color("#76a574") if point.length() < 82 else Color("#fff0b6")
 			box(vegetation, point, Vector3(size * 2.5, 0.07, size), tint).rotation.y = rng.randf() * TAU
 
 func quality(level: int) -> void:

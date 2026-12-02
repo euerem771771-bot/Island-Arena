@@ -31,6 +31,14 @@ var password: LineEdit
 var mode_picker: OptionButton
 var outfit_picker: OptionButton
 var shot_sound: AudioStreamWAV
+var arsenal: Array
+var shop: PanelContainer
+var shop_status: Label
+var shop_items: OptionButton
+var last_hit := 0
+var hit_target := ""
+var show_armory := false
+var credits := 450
 const OUTFITS := [Color("#eaa455"), Color("#52afae"), Color("#ad86cd")]
 var queue_actions: HBoxContainer
 var return_button: Button
@@ -48,6 +56,7 @@ var actors := {}
 var loot := {}
 var ring: MeshInstance3D
 var preview: Node3D
+var preview_platform: MeshInstance3D
 var preview_time := 0.0
 var input_time := 0.0
 var connect_time := 0.0
@@ -63,7 +72,10 @@ func _ready() -> void:
 	add_child(world)
 	camera = Orbit.new()
 	add_child(camera)
-	camera.cover = JSON.parse_string(FileAccess.get_file_as_string("res://arena/island.json")).cover
+	var island: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://arena/island.json"))
+	camera.cover = island.cover
+	camera.buildings = island.buildings
+	arsenal = island.arsenal
 	camera.current = true
 	camera.fov = 67
 	camera.far = 200
@@ -73,6 +85,7 @@ func _ready() -> void:
 	preview.build(OUTFITS[clampi(int(config.get_value("player", "outfit", 0)), 0, 2)], "")
 	shot_sound = build_shot_sound()
 	preview.badge.hide()
+	preview_platform = world.disc(self, preview.position + Vector3.DOWN * 0.025, 0.95, 0.055, Color("#416e73"), 24)
 	create_ui()
 	ring = MeshInstance3D.new()
 	add_child(ring)
@@ -169,7 +182,7 @@ func create_ui() -> void:
 	var titles := VBoxContainer.new()
 	head.add_child(titles)
 	label(titles, "ISLAND ARENA", 31)
-	label(titles, "BATTLE ROYALE  ·  ATÉ 8 JOGADORES", 12, GOLD)
+	label(titles, "BAÍA DO FAROL  /  ARSENAL", 12, GOLD)
 	room_name = label(stack, "Sala privada", 21)
 	var profile_row := HBoxContainer.new()
 	stack.add_child(profile_row)
@@ -223,6 +236,32 @@ func create_ui() -> void:
 	root.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.settings_requested.connect(open_settings)
+	hud.kit_requested.connect(func(): send({"type": "heal"}))
+	var training_armory := Button.new()
+	training_armory.text = "Arsenal"
+	training_armory.position = Vector2(20, 88)
+	hud.add_child(training_armory)
+	training_armory.pressed.connect(func(): show_armory = not show_armory)
+	training_armory.hide()
+	hud.set_meta("armory", training_armory)
+	shop = PanelContainer.new()
+	root.add_child(shop)
+	shop.add_theme_stylebox_override("panel", flat(Color("#192a36f8"), 14))
+	shop.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	shop.offset_left = -179
+	shop.offset_right = 179
+	shop.offset_top = -110
+	var shelves := VBoxContainer.new()
+	shop.add_child(shelves)
+	label(shelves, "ARSENAL · BAÍA DO FAROL", 21, GOLD)
+	shop_status = label(shelves, "", 15)
+	shop_items = OptionButton.new()
+	for item in arsenal:
+		shop_items.add_item("%s   ·   %d cr" % [item[0], item[1]])
+	shelves.add_child(shop_items)
+	button(shelves, "Equipar", func(): send({"type": "buy", "weapon": shop_items.selected}), true)
+	button(shelves, "Fechar", func(): show_armory = false)
+	shop.hide()
 	settings = PanelContainer.new()
 	root.add_child(settings)
 	settings.add_theme_stylebox_override("panel", flat(Color("#172e39"), 18))
@@ -308,11 +347,20 @@ func close_settings() -> void:
 func set_phase(next: String) -> void:
 	phase = next
 	var playing := phase == "match"
+	camera.initialized = false
+	show_armory = playing and float(state.get("prep", 0)) > 0
+	shop.hide()
+	last_hit = 0
+	hud.hit_time = 0.0
+	hud.heal_time = 0.0
 	var home := phase == "home"
 	hud.reset_controls()
 	hud.visible = playing
 	lobby.visible = not playing and not settings.visible
 	preview.visible = not playing
+	preview_platform.visible = not playing
+	if not playing:
+		world.houses.show()
 	ring.visible = playing
 	for actor in actors.values():
 		actor.queue_free()
@@ -357,7 +405,7 @@ func connect_action(operation: String) -> void:
 	var name := nickname.text.strip_edges()
 	config.set_value("player", "name", name)
 	config.save(OPTIONS)
-	pending = {"type": operation, "code": join_code, "name": name, "protocol": 2,
+	pending = {"type": operation, "code": join_code, "name": name, "protocol": 3,
 		"mode": MODES[mode_picker.selected], "password": password.text, "outfit": outfit_picker.selected}
 	if session.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		flush_action()
@@ -437,11 +485,14 @@ func receive(message: Dictionary) -> void:
 		"state":
 			if message.code != code:
 				return
+			var previous_prep := float(state.get("prep", 0))
 			var previous_round := int(state.get("round", 0))
 			state = message
 			if phase != state.phase or (phase == "match" and previous_round != int(state.get("round", 0))):
 				set_phase(str(state.phase))
 			if phase == "match":
+				if previous_prep > 0 and float(state.get("prep", 0)) <= 0:
+					show_armory = false
 				update_world()
 			else:
 				update_lobby()
@@ -473,6 +524,17 @@ func update_lobby() -> void:
 		screen_status.text = "Envie o código aos amigos." if state.host == peer_id else "Aguardando o anfitrião."
 
 func update_world() -> void:
+	var mode := str(state.get("mode", "solo"))
+	world.houses.visible = mode != "contra"
+	camera.inside_contra = mode == "contra"
+	hud.get_meta("armory").visible = mode == "training" or float(state.get("prep", 0)) > 0
+	var hit: Dictionary = state.get("hit", {})
+	if not hit.is_empty() and int(hit.id) != last_hit:
+		last_hit = int(hit.id)
+		hit_target = str(hit.target)
+		hud.hit_text = str(hit.damage)
+		hud.hit_head = bool(hit.head)
+		hud.hit_time = 0.8
 	var present := {}
 	var alive := 0
 	var my_team := -1
@@ -508,6 +570,8 @@ func update_world() -> void:
 		actor.heading = float(player.yaw) if id != peer_id else camera.yaw
 		actor.walking = bool(player.get("moving", false))
 		actor.sprinting = bool(player.get("sprint", false))
+		actor.equip(int(player.get("weapon", 0)))
+		actor.healing = float(player.get("healTime", 0)) > 0
 		actor.crouching = bool(player.get("crouch", false))
 		actor.visible = int(player.hp) > 0
 		if actor.visible:
@@ -523,7 +587,11 @@ func update_world() -> void:
 			hud.health = float(player.hp)
 			hud.energy = float(player.get("energy", 100))
 			hud.map_position = Vector2(at.x, at.z)
-			hud.stats = "PV %d   •   Carga %d   •   +%d" % [player.hp, player.ammo, player.score]
+			var selected: int = int(player.get("weapon", 0))
+			credits = int(player.get("credits", 450))
+			hud.heal_time = float(player.get("healTime", 0))
+			hud.action_buttons[4].text = "Kit ×%d" % int(player.get("kits", 0))
+			hud.stats = "%s  •  PV %d  •  %d" % [arsenal[selected][0], player.hp, player.ammo]
 	for id in actors.keys():
 		if not present.has(id):
 			actors[id].queue_free()
@@ -531,7 +599,9 @@ func update_world() -> void:
 	hud.zone = float(state.radius)
 	hud.alive_stats = "%d/%d sobreviventes" % [alive, state.players.size()]
 	hud.zone_warning = ""
-	if hud.health <= 0:
+	if float(state.get("prep", 0)) > 0.0:
+		hud.zone_warning = "Partida começa em %ds" % ceili(float(state.prep))
+	elif hud.health <= 0:
 		hud.zone_warning = "Espectador"
 	elif hud.map_position.length() > hud.zone:
 		hud.zone_warning = "Volte para a zona segura!"
@@ -604,12 +674,18 @@ func _process(delta: float) -> void:
 	if phase != "match":
 		preview_time += delta
 		camera.position = Vector3(1.7 + sin(preview_time * 0.45) * 0.5, 2.5, 15.3)
-		camera.look_at(Vector3(5.55, 1.18, 10))
+		camera.look_at(Vector3(5.94, 1.15, 10.2))
+		camera.fov = lerpf(camera.fov, 61.0, minf(1.0, delta * 5.0))
 		preview.rotation.y = -0.75 + sin(preview_time * 0.6) * 0.23
 		return
-	if not settings.visible:
-		camera.yaw = wrapf(camera.yaw - hud.look.x * 0.006, -PI, PI)
-		camera.pitch = clampf(camera.pitch + hud.look.y * 0.005, -0.14, 1.06)
+	var prep_time := float(state.get("prep", 0))
+	var training: bool = state.get("mode", "") == "training"
+	shop.visible = show_armory and not settings.visible and (training or prep_time > 0)
+	if shop.visible:
+		shop_status.text = "Treinamento · escolha sua arma" if training else "%d s   ·   %d créditos restantes" % [ceili(prep_time), credits]
+	if not settings.visible and not shop.visible:
+		camera.yaw = wrapf(camera.yaw - hud.look.x * (0.0033 if hud.scoped else 0.006), -PI, PI)
+		camera.pitch = clampf(camera.pitch + hud.look.y * (0.0030 if hud.scoped else 0.005), -0.14, 1.06)
 	hud.look = Vector2.ZERO
 	for actor in actors.values():
 		actor.update_actor(delta)
@@ -620,19 +696,25 @@ func _process(delta: float) -> void:
 				if actor.visible:
 					self_actor = actor
 					break
-		camera.orbit(self_actor.position)
-		hud.aim_point = camera.unproject_position(self_actor.position + Vector3.UP * 1.24 + camera.forward() * 18)
+		camera.scoped = hud.scoped
+		camera.orbit(self_actor.position, delta, self_actor.crouching)
+		hud.aim_point = camera.unproject_position(camera.tracked + Vector3.UP * (0.88 if self_actor.crouching else 1.31) + camera.aim_vector() * 40)
+	hud.hit_time = maxf(0.0, hud.hit_time - delta)
+	if hud.hit_time > 0.0 and actors.has(hit_target):
+		var marker: Vector3 = actors[hit_target].position + Vector3.UP * 2.2
+		hud.hit_position = hud.aim_point if camera.is_position_behind(marker) else camera.unproject_position(marker)
 	hud.queue_redraw()
 	input_time += delta
 	if input_time >= 0.05:
-		input_time = 0.0
-		var control: Vector2 = Vector2.ZERO if settings.visible else (hud.moving + desktop_movement()).limit_length()
+		input_time = fmod(input_time, 0.05)
+		var blocked_input := settings.visible or shop.visible
+		var control: Vector2 = Vector2.ZERO if blocked_input else (hud.moving + desktop_movement()).limit_length()
 		var direction: Vector3 = camera.forward()
 		var movement := direction.cross(Vector3.UP) * control.x - direction * control.y
-		send({"type": "input", "x": movement.x, "z": movement.z, "yaw": camera.yaw,
-			"fire": not settings.visible and (hud.firing or Input.is_physical_key_pressed(KEY_SPACE)),
-			"jump": not settings.visible and (hud.jump_requested or Input.is_physical_key_pressed(KEY_E)),
-			"crouch": not settings.visible and (hud.crouching or Input.is_physical_key_pressed(KEY_CTRL)),
-			"sprint": not settings.visible and (hud.sprinting or Input.is_physical_key_pressed(KEY_SHIFT)),
+		send({"type": "input", "x": movement.x, "z": movement.z, "yaw": camera.yaw, "pitch": camera.shoot_pitch(),
+			"fire": not blocked_input and (hud.firing or Input.is_physical_key_pressed(KEY_SPACE)),
+			"jump": not blocked_input and (hud.jump_requested or Input.is_physical_key_pressed(KEY_E)),
+			"crouch": not blocked_input and (hud.crouching or Input.is_physical_key_pressed(KEY_CTRL)),
+			"sprint": not blocked_input and (hud.sprinting or Input.is_physical_key_pressed(KEY_SHIFT)),
 			"assist": float(config.get_value("settings", "assist", 0.0))})
 		hud.jump_requested = false

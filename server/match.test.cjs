@@ -156,4 +156,22 @@ test('private room, eight-player match, movement, loot, damage and rematch', { t
     else assert.equal(scored.winner, 'Equipe 1');
   }
 
+  const alpha = await connect();
+  const beta = await connect();
+  alpha.send({ type: 'create', protocol: 3 });
+  const expanded = await alpha.wait(msg => msg.type === 'joined');
+  beta.send({ type: 'join', code: expanded.code, protocol: 2 });
+  assert.equal((await beta.wait(msg => msg.type === 'error')).text, 'Use a mesma versão do anfitrião.');
+  beta.send({ type: 'join', code: expanded.code, protocol: 3 });
+  await beta.wait(msg => msg.type === 'joined');
+  alpha.send({ type: 'start' });
+  const countdown = await alpha.wait(msg => msg.phase === 'match' && msg.prep > 0);
+  assert.equal(countdown.radius, 83);
+  assert.ok(countdown.players.every(player => Math.abs(player.z) > 70));
+  assert.ok(countdown.players[0].z * countdown.players[1].z < 0);
+  alpha.send({ type: 'buy', weapon: 7 });
+  const equipped = await alpha.wait(msg => msg.phase === 'match' && msg.players[0].weapon === 7);
+  assert.equal(equipped.players[0].credits, 0);
+  assert.equal(equipped.players[0].ammo, 5);
+
 });

@@ -3,7 +3,8 @@
 const { createServer } = require('node:http');
 const { randomBytes } = require('node:crypto');
 const { WebSocket, WebSocketServer } = require('ws');
-const island = require('../arena/island.json');
+const Arsenal = require('./arsenal.cjs');
+const { island } = Arsenal;
 
 const capacity = 8;
 const tickMs = 50;
@@ -38,10 +39,10 @@ function acknowledge(player) {
   send(player.socket, { type: 'joined', id: player.id, code: player.room.code, token: player.token });
 }
 
-function createRoom(mode, password = '', publicQueue = false) {
+function createRoom(mode, password = '', publicQueue = false, modern = false) {
   let code;
   do { code = randomBytes(4).toString('hex').toUpperCase(); } while (rooms.has(code));
-  const room = { code, mode, password, publicQueue, phase: 'lobby', host: '', players: new Map(), winner: '' };
+  const room = { code, mode, password, publicQueue, modern, hitSequence: 0, phase: 'lobby', host: '', players: new Map(), winner: '' };
   rooms.set(code, room);
   return room;
 }
@@ -54,7 +55,7 @@ function join(player, room, message) {
   player.outfit = Math.floor(limit(number(message.outfit), 0, 2));
   room.players.set(player.id, player);
   if (!room.host) room.host = player.id;
-  if (message.protocol === 2) {
+  if (message.protocol === 2 || message.protocol === 3) {
     player.token = randomBytes(24).toString('hex');
     resumable.set(player.token, player);
   }
@@ -89,14 +90,23 @@ function prepareRound(room) {
       const tangent = (slot - (teamSize - 1) / 2) * 2;
       [x, z] = [x * 1.07 - z / length * tangent, z * 1.07 + x / length * tangent];
     }
+    if (room.modern && room.mode !== 'contra' && room.mode !== 'training') {
+      const angle = team * Math.PI * 2 / (teamSize === 1 ? players.length : teamCount) + slot * 0.048;
+      [x, z] = [Math.sin(angle) * 72, Math.cos(angle) * 72];
+    }
     Object.assign(player, {
+      weapon: 0, credits: 450, kits: 2, healTime: 0, aimPitch: 0, lastHit: null,
       x, z, team, y: 0, vy: 0, jump: false, crouch: false, sprint: false, assist: 0, energy: 100, yaw: Math.atan2(-x, -z), hp: 100, ammo: 28, score: 0,
       mx: 0, mz: 0, fire: false, lastInput: 0, nextShot: 0, moving: false
     });
   }
   room.loot = island.loot.map(([x, z], id) => ({ id, x, z, kind: id % 2 ? 'heal' : 'ammo' }));
   room.elapsed = 0;
-  room.radius = room.mode === 'contra' ? 36 : 47;
+  room.prep = room.modern && room.mode !== 'training' ? Arsenal.prepSeconds : 0;
+  if (room.modern && room.mode !== 'contra') {
+    island.kits.forEach(([x, z], index) => room.loot.push({ id: 100 + index, x, z, kind: 'heal' }));
+  }
+  room.radius = room.mode === 'contra' ? 36 : room.modern ? Arsenal.radius : 47;
   if (room.mode === 'contra') room.loot = [];
   if (room.mode === 'training') {
     for (const [i, [x, z]] of [[-4, 21], [5, 18], [9, 28]].entries()) {
@@ -115,9 +125,13 @@ function blocked(x, z) {
 
 function shot(room, player) {
   if (!player.fire || player.ammo <= 0 || room.elapsed < player.nextShot) return;
+  const opponents = [...room.players.values()].filter(other => other.team !== player.team && other.hp > 0);
+  if (room.modern) {
+    Arsenal.fire(room, player, opponents, player.yaw);
+    return;
+  }
   player.nextShot = room.elapsed + 0.24;
   if (room.mode !== 'training') player.ammo--;
-  const opponents = [...room.players.values()].filter(other => other.team !== player.team && other.hp > 0);
   let aim = player.yaw;
   let bestDifference = 0.09 * player.assist;
   for (const other of opponents) {
@@ -164,10 +178,14 @@ function advance(room, now) {
     return;
   }
   const delta = tickMs / 1000;
+  if (room.prep > 0) {
+    room.prep = Math.max(0, room.prep - delta);
+    if (room.prep > 0) return;
+  }
   room.elapsed += delta;
-  const initialRadius = room.mode === 'contra' ? 36 : 47;
-  const shrink = room.mode === 'contra' ? 1.15 : 0.48;
-  room.radius = room.mode === 'training' ? 47 : Math.max(3, initialRadius - Math.max(0, room.elapsed - 15) * shrink);
+  const initialRadius = room.mode === 'contra' ? 36 : room.modern ? Arsenal.radius : 47;
+  const shrink = room.mode === 'contra' ? 1.15 : room.modern ? 0.70 : 0.48;
+  room.radius = room.mode === 'training' ? initialRadius : Math.max(3, initialRadius - Math.max(0, room.elapsed - 15) * shrink);
   for (const player of room.players.values()) {
     if (!player.hp || player.target) continue;
     if (now - player.lastInput > 500) Object.assign(player, { mx: 0, mz: 0, fire: false, jump: false, sprint: false });
@@ -175,22 +193,30 @@ function advance(room, now) {
     const speed = player.crouch ? 4 : running ? 10 : 7.4;
     player.running = running;
     player.energy = limit(player.energy + (running ? -22 : 13) * delta, 0, 100);
-    if (player.jump && player.y === 0 && !player.crouch) player.vy = 6;
-    player.jump = false;
-    player.y = Math.max(0, player.y + player.vy * delta);
-    player.vy = player.y > 0 ? player.vy - 22 * delta : 0;
+    Arsenal.heal(player, delta);
     const x = player.x + player.mx * speed * delta;
     const z = player.z + player.mz * speed * delta;
     const previousX = player.x;
     const previousZ = player.z;
-    if (!blocked(x, player.z)) player.x = x;
-    if (!blocked(player.x, z)) player.z = z;
+    if (room.modern) Arsenal.move(room, player, x, z, delta);
+    else {
+      if (player.jump && player.y === 0 && !player.crouch) player.vy = 6;
+      player.y = Math.max(0, player.y + player.vy * delta);
+      player.vy = player.y > 0 ? player.vy - 22 * delta : 0;
+      if (!blocked(x, player.z)) player.x = x;
+      if (!blocked(player.x, z)) player.z = z;
+    }
+    player.jump = false;
     player.moving = player.x !== previousX || player.z !== previousZ;
     if (Math.hypot(player.x, player.z) > room.radius) player.hp = Math.max(0, player.hp - delta * 10);
     if (!player.hp) continue;
     room.loot = room.loot.filter(item => {
       if (Math.hypot(item.x - player.x, item.z - player.z) > 1.25) return true;
-      if (item.kind === 'heal') {
+      if (player.y > 1.2) return true;
+      if (item.kind === 'heal' && room.modern) {
+        if (player.kits >= 4) return true;
+        player.kits++;
+      } else if (item.kind === 'heal') {
         if (player.hp >= 100) return true;
         player.hp = Math.min(100, player.hp + 35);
       } else {
@@ -201,7 +227,7 @@ function advance(room, now) {
     });
   }
   for (const player of room.players.values()) {
-    if (player.hp) shot(room, player);
+    if (player.hp && !player.target && !player.healTime) shot(room, player);
   }
   const alive = [...room.players.values()].filter(player => player.hp > 0);
   if (room.mode === 'training') return;
@@ -281,10 +307,11 @@ sockets.on('connection', socket => {
         if (room) return error('Saia da sala atual primeiro.');
         const mode = message.type === 'training' ? 'training' : typeof message.mode === 'string' && Object.hasOwn(modes, message.mode) ? message.mode : 'solo';
         const publicQueue = message.type === 'queue';
+        const modern = message.protocol === 3;
         const waiting = publicQueue && [...rooms.values()].find(candidate =>
-          candidate.publicQueue && candidate.phase === 'lobby' && candidate.mode === mode && candidate.players.size < capacity);
+          candidate.publicQueue && candidate.modern === modern && candidate.phase === 'lobby' && candidate.mode === mode && candidate.players.size < capacity);
         const password = typeof message.password === 'string' ? message.password.slice(0, 32) : '';
-        const created = waiting || createRoom(mode, publicQueue ? '' : password, publicQueue);
+        const created = waiting || createRoom(mode, publicQueue ? '' : password, publicQueue, modern);
         join(player, created, message);
         if (mode === 'training' || publicQueue && created.players.size === capacity) start(created);
         break;
@@ -293,6 +320,7 @@ sockets.on('connection', socket => {
         if (room) return error('Saia da sala atual primeiro.');
         const target = typeof message.code === 'string' && rooms.get(message.code.trim().toUpperCase());
         if (!target || target.publicQueue || target.mode === 'training') return error('Código de sala inválido.');
+        if (target.modern !== (message.protocol === 3)) return error('Use a mesma versão do anfitrião.');
         if (target.password && target.password !== message.password) return error('Senha incorreta.');
         if (target.phase !== 'lobby') return error('A partida já começou.');
         if (target.players.size >= capacity) return error('Sala cheia.');
@@ -313,14 +341,32 @@ sockets.on('connection', socket => {
         room.phase = 'lobby';
         room.winner = '';
         break;
+      case 'buy': {
+        const weapon = message.weapon;
+        if (!room?.modern || room.phase !== 'match' || !player.hp || !Number.isInteger(weapon) || !island.arsenal[weapon]) return;
+        if (!room.prep && room.mode !== 'training') return;
+        const item = island.arsenal[weapon];
+        if (item[1] > 450) return;
+        player.weapon = weapon;
+        player.credits = 450 - item[1];
+        player.ammo = item[5];
+        break;
+      }
+      case 'heal':
+        if (room?.modern && room.phase === 'match' && !room.prep && !room.nextRound &&
+            player.hp > 0 && player.hp < 100 && player.kits > 0 && !player.healTime) {
+          player.healTime = Arsenal.kitSeconds;
+        }
+        break;
       case 'input': {
-        if (!room || room.phase !== 'match' || room.nextRound || !player.hp) return;
+        if (!room || room.phase !== 'match' || room.nextRound || room.prep || !player.hp) return;
         const mx = number(message.x);
         const mz = number(message.z);
         const magnitude = Math.max(1, Math.hypot(mx, mz));
         player.mx = limit(mx / magnitude, -1, 1);
         player.mz = limit(mz / magnitude, -1, 1);
         player.yaw = limit(number(message.yaw), -Math.PI, Math.PI);
+        player.aimPitch = limit(number(message.pitch), -0.8, 0.85);
         player.fire = message.fire === true;
         player.jump ||= message.jump === true;
         player.crouch = message.crouch === true;
@@ -348,13 +394,13 @@ setInterval(() => {
         id: player.id, name: player.name, outfit: player.outfit, connected: !player.disconnectedUntil,
         ...(playing ? { x: player.x, y: player.y, z: player.z, team: player.team, energy: Math.floor(player.energy),
           sprint: !!player.running, crouch: !!player.crouch, yaw: player.yaw,
-          hp: Math.ceil(player.hp), ammo: player.ammo, score: player.score,
+          hp: Math.ceil(player.hp), ammo: player.ammo, score: player.score, weapon: player.weapon, credits: player.credits, kits: player.kits, healTime: player.healTime,
           moving: player.hp > 0 && !!player.moving, shot: player.nextShot } : {})
       })),
-      ...(playing ? { radius: room.radius, round: room.round, roundScores: room.roundScores, roundWinner: room.roundWinner, intermission: !!room.nextRound, elapsed: room.elapsed, loot: room.loot, winner: room.winner } : {})
+      ...(playing ? { radius: room.radius, prep: room.prep, round: room.round, roundScores: room.roundScores, roundWinner: room.roundWinner, intermission: !!room.nextRound, elapsed: room.elapsed, loot: room.loot, winner: room.winner } : {})
     };
     for (const player of room.players.values()) {
-      if (player.socket && !player.disconnectedUntil) send(player.socket, snapshot);
+      if (player.socket && !player.disconnectedUntil) send(player.socket, player.lastHit && playing ? { ...snapshot, hit: player.lastHit } : snapshot);
     }
   }
 }, tickMs);

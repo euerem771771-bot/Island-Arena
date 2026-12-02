@@ -4,7 +4,7 @@ func _initialize() -> void:
 	call_deferred("exercise")
 
 func wait_for(predicate: Callable, description: String) -> bool:
-	var deadline := Time.get_ticks_msec() + 7000
+	var deadline := Time.get_ticks_msec() + 18000
 	while Time.get_ticks_msec() < deadline:
 		if predicate.call():
 			return true
@@ -32,6 +32,8 @@ func exercise() -> void:
 		return
 	host.lobby_action.pressed.emit()
 	if not await wait_for(func(): return host.actors.size() == 2 and guest.actors.size() == 2, "start"):
+		return
+	if not await wait_for(func(): return float(host.state.get("prep", 12)) <= 0.0, "armory countdown"):
 		return
 	var old_socket: WebSocketPeer = guest.session
 	guest.session.close()

@@ -36,3 +36,9 @@ godot --headless --path . --script tests/client_smoke.gd -- --server=ws://127.0.
 - **Corrida, salto e agachamento** têm controles na tela. No teclado, use Shift, E e Ctrl. A corrida consome energia, recuperada ao parar de correr.
 - O ajuste de FPS limita a renderização no cliente e respeita a taxa de atualização informada pelo sistema. A taxa efetiva depende do dispositivo.
 - A reconexão usa um token temporário e reserva a vaga por 30 segundos após a desconexão ser detectada. A sessão depende da instância do servidor ficar ativa.
+
+## Baía do Farol expandida
+
+O cliente 0.2.0 usa o protocolo 3. Salas e filas da versão anterior continuam separadas para que todos os jogadores de cada partida vejam o mesmo mapa. No BR, os grupos surgem em setores afastados da ilha ampliada. Quatro casas têm portas abertas, vãos de janela, escada e segundo andar. Contra Squad continua concentrado na arena central.
+
+As partidas têm 12 segundos para escolher um equipamento no arsenal. Há 11 armas fictícias e 450 créditos por rodada. Cada jogador equipa uma arma; trocar durante a preparação devolve o valor da anterior. O treinamento também permite trocar de arma. Use **Mira** para aproximar a câmera e **Kit** para se curar em 1,7 segundo. Caminhar, saltar ou disparar cancela a cura antes de consumir o item. Os números de acerto aparecem em vermelho para cabeça e amarelo para corpo.
