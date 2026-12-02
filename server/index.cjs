@@ -349,7 +349,7 @@ setInterval(() => {
         ...(playing ? { x: player.x, y: player.y, z: player.z, team: player.team, energy: Math.floor(player.energy),
           sprint: !!player.running, crouch: !!player.crouch, yaw: player.yaw,
           hp: Math.ceil(player.hp), ammo: player.ammo, score: player.score,
-          moving: player.hp > 0 && player.moving, shot: player.nextShot } : {})
+          moving: player.hp > 0 && !!player.moving, shot: player.nextShot } : {})
       })),
       ...(playing ? { radius: room.radius, round: room.round, roundScores: room.roundScores, roundWinner: room.roundWinner, intermission: !!room.nextRound, elapsed: room.elapsed, loot: room.loot, winner: room.winner } : {})
     };

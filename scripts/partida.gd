@@ -506,7 +506,7 @@ func update_world() -> void:
 		var actor: Node3D = actors[id]
 		actor.target = at
 		actor.heading = float(player.yaw) if id != peer_id else camera.yaw
-		actor.walking = bool(player.moving)
+		actor.walking = bool(player.get("moving", false))
 		actor.sprinting = bool(player.get("sprint", false))
 		actor.crouching = bool(player.get("crouch", false))
 		actor.visible = int(player.hp) > 0

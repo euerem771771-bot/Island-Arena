@@ -21,15 +21,24 @@ func exercise() -> void:
 	root.add_child(guest)
 	host.nickname.text = "Aurora"
 	guest.nickname.text = "Farol"
+	host.password.text = "farol"
 	host.create_button.pressed.emit()
 	if not await wait_for(func(): return host.code.length() == 8, "create"):
 		return
 	guest.room_input.text = host.code
+	guest.password.text = "farol"
 	guest.join_button.pressed.emit()
 	if not await wait_for(func(): return host.state.get("players", []).size() == 2 and not host.lobby_action.disabled, "join"):
 		return
 	host.lobby_action.pressed.emit()
 	if not await wait_for(func(): return host.actors.size() == 2 and guest.actors.size() == 2, "start"):
+		return
+	var old_socket: WebSocketPeer = guest.session
+	guest.session.close()
+	if not await wait_for(func(): return guest.session != old_socket and guest.actors.size() == 2, "reconnect"):
+		return
+	host.hud.action_buttons[0].pressed.emit()
+	if not await wait_for(func(): return host.actors[host.peer_id].target.y > 0.1, "jump"):
 		return
 	var before: float = host.actors[host.peer_id].target.z
 	var joystick := InputEventScreenTouch.new()
@@ -68,6 +77,9 @@ func exercise() -> void:
 	if host.screen_status.text != "Vitória de Aurora":
 		push_error("Winner was not shown")
 		quit(1)
+		return
+	guest.connect_action("training")
+	if not await wait_for(func(): return guest.phase == "match" and guest.actors.size() == 4, "training"):
 		return
 	print("PASS: two Godot 4.3 clients, room flow, 3D actors, touch movement and camera, settings and result.")
 	quit()
