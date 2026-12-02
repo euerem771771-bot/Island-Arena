@@ -12,7 +12,18 @@ jobs:
       - name: Configure Android
         run: |
           mkdir -p ~/.config/godot ~/.local/share/godot/export_templates
-          if [ -d /root/.local/share/godot/export_templates ]; then echo "Templates available"; fi
+          T="$HOME/.local/share/godot/export_templates/4.3.stable"
+          mkdir -p "$T"
+          if [ -f /root/.local/share/godot/export_templates/4.3.stable/android_debug.apk ]; then
+            cp /root/.local/share/godot/export_templates/4.3.stable/android_*.apk "$T/"
+          elif [ -f /root/.local/share/godot/templates/4.3.stable/android_debug.apk ]; then
+            cp /root/.local/share/godot/templates/4.3.stable/android_*.apk "$T/"
+          else
+            curl -fL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -o /tmp/templates.zip
+            unzip -j /tmp/templates.zip 'templates/android_*.apk' -d "$T"
+          fi
+          test -s "$T/android_debug.apk"
+          test -s "$T/android_release.apk"
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
           JAVA="${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}"
           printf '[gd_resource type="EditorSettings" format=3]\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$SDK" "$JAVA" > ~/.config/godot/editor_settings-4.3.tres
