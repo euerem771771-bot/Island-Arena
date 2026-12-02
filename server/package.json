@@ -1,0 +1,12 @@
+{
+  "name": "island-arena-server",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node index.cjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "ws": "8.20.1"
+  }
+}
