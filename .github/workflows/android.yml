@@ -36,12 +36,25 @@ jobs:
           mkdir -p ~/.config/godot ~/.android
           if [ ! -f ~/.android/debug.keystore ]; then keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug" -keyalg RSA -keysize 2048 -validity 10000; fi
           printf '[gd_resource type="EditorSettings" format=3]\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > ~/.config/godot/editor_settings-4.3.tres
+      - name: Validate SDK and prepare unsigned export
+        run: |
+          test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/zipalign"
+          test -x "$JAVA_HOME/bin/java"
+          test -s "$HOME/.local/share/godot/export_templates/4.3.stable/android_debug.apk"
+          test -s "$HOME/.local/share/godot/export_templates/4.3.stable/android_release.apk"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+          sed -i "s/package\/signed=true/package\/signed=false/" export_presets.cfg
       - name: Import project
         run: godot --headless --editor --import --path .
       - name: Export APK
         run: |
           mkdir -p build
-          godot --headless --verbose --path . --export-debug Android build/IslandArena.apk
+          godot --headless --verbose --path . --export-debug Android build/unsigned.apk
+          test -s build/unsigned.apk
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -f 4 build/unsigned.apk build/aligned.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out build/IslandArena.apk build/aligned.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/IslandArena.apk
           test -s build/IslandArena.apk
       - uses: actions/upload-artifact@v4
         with:
